@@ -1,0 +1,13 @@
+当前固件为 FingerCount4，使用 RGB565 图像和 460800 波特率。电脑端采集、裁剪、传输图像并显示结果，板端从轮廓定位指尖并计数。
+
+scripts/launch.py 启动桌面程序，处理单实例、错误日志和自检。
+scripts/counter_window.py 负责摄像头预览、裁剪和窗口显示。
+scripts/board_worker.py、digit_link.py 负责串口工作线程、数据包和 CRC 校验。
+firmware/Gesture/count_oled.c 是板端入口，finger_count.c 实现手指计数。
+firmware/Display/oled_spi.c 驱动七针 SPI OLED。
+firmware/BSP、Protocol、USB、User、SDK 提供板卡初始化、通信和厂商支持。
+
+build_app.ps1 用项目 .venv 重新打包 Windows 程序，也可传 -Python。
+build_firmware.ps1 用 WCH RISC-V GCC 12 编译，-Toolchain 接收 bin 目录。
+flash_firmware.ps1 用 WCH OpenOCD 写板，-OpenOcd 接收完整 exe 路径。
+具体安装、运行和编译命令见项目根目录的 README.md 和迁移说明.md。
