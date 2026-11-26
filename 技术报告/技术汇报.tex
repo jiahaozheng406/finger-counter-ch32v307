@@ -1,0 +1,137 @@
+% !TEX program = xelatex
+\documentclass[aspectratio=169,11pt]{beamer}
+\usepackage{fontspec,xeCJK,graphicx,booktabs,tabularx,tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\setmainfont{Times New Roman}
+\setsansfont{Times New Roman}
+\setmonofont{Consolas}
+\setCJKmainfont[AutoFakeBold=2.15]{SimSun}
+\setCJKsansfont[AutoFakeBold=2.15]{SimSun}
+\usefonttheme{serif}
+\setbeamercolor{normal text}{fg=black,bg=white}
+\setbeamercolor{structure}{fg=black}
+\setbeamercolor{frametitle}{fg=black,bg=white}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}{\hfill\small\insertframenumber/\inserttotalframenumber\hspace{5mm}\vspace{2.5mm}}
+\setbeamerfont{frametitle}{series=\bfseries,size=\Large}
+\setbeamertemplate{itemize item}{\textbullet}
+\title{\textbf{手指计数}}
+\subtitle{基于 CH32V307 的手势识别与 OLED 交互终端}
+\institute{创新创意赛项目技术汇报}
+\date{}
+\begin{document}
+\begin{frame}
+\titlepage
+\end{frame}
+
+\begin{frame}{一只手就是数字输入器}
+\begin{columns}[T,onlytextwidth]
+\column{.50\textwidth}
+\begin{itemize}
+ \item 对电脑摄像头比出 1--5。
+ \item 板卡定位指尖、确认数量，把数字显示在外接 OLED。
+ \item 电脑预览同步显示数字和指尖圆圈，手指是否被计入可以直接看见。
+\end{itemize}
+\column{.43\textwidth}
+\centering\includegraphics[width=.74\linewidth]{figs/sample5.png}\\[3pt]
+{\small 五指样本与板端返回的指尖坐标}
+\end{columns}
+\end{frame}
+
+\begin{frame}{从摄像头到实体小屏}
+\centering
+\begin{tikzpicture}[node distance=5mm,box/.style={draw,minimum height=12mm,text width=25mm,align=center},arrow/.style={-{Stealth[length=2mm]},thick}]
+\node[box] (a) {电脑摄像头};
+\node[box,right=of a] (b) {Windows\\裁剪与传输};
+\node[box,right=of b] (c) {CH32V307\\指尖计数};
+\node[box,right=of c] (d) {OLED\\显示数字};
+\draw[arrow](a)--(b);\draw[arrow](b)--(c);\draw[arrow](c)--(d);
+\draw[arrow](c.south)--++(0,-6mm)-|node[pos=.3,below,font=\small]{返回数字与坐标}(b.south);
+\end{tikzpicture}
+
+\medskip
+\begin{itemize}
+ \item 摄像头接电脑，电脑另一条 USB 连接板载 WCH-LinkE。
+ \item USART1 负责图像和结果收发，现场运行使用 COM7。
+ \item 主控运行于 96 MHz，实机分区为 288 KiB Flash、32 KiB SRAM。
+\end{itemize}
+\end{frame}
+
+\begin{frame}{七针 OLED 的实物接法}
+\begin{columns}[c,onlytextwidth]
+\column{.43\textwidth}
+\centering\includegraphics[width=\linewidth,height=53mm,keepaspectratio]{figs/board.png}\\
+{\small CH32V307V-EVT-R1（官方说明书）}
+\column{.54\textwidth}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule 评估板 & OLED & 功能\\\midrule
+3V3 & VCC & 3.3 V 电源\\
+GND & GND & 共地\\
+PA5 & D0 & SPI 时钟\\
+PA7 & D1 & SPI 数据输入\\
+PA6 & RES & 屏幕复位\\
+PA8 & DC & 命令 / 数据\\
+PA4 & CS & 片选\\\bottomrule
+\end{tabular}
+\end{columns}
+\end{frame}
+
+\begin{frame}{电脑软件与通信}
+\begin{itemize}
+ \item OpenCV 调用电脑摄像头，PySide6 提供实时预览、开始/暂停及大号结果。
+ \item 镜像后裁剪中央正方形，缩放至 64×64，并编码为 RGB565。
+ \item 每次送出 8192 字节像素，串口为 460800 baud，使用帧序号和 CRC16。
+ \item 板卡返回 JSON。串口工作线程与摄像头预览分开，等待期间仍能观察手的移动。
+ \item 以中央框原点和边长映射指尖坐标，只更新圆圈坐标，画面持续刷新。
+\end{itemize}
+\end{frame}
+
+\begin{frame}{嵌入式算法与代码}
+\begin{itemize}
+ \item \texttt{bsp.c} 负责串口、中断与毫秒时钟。主循环验证包头、长度和 CRC。
+ \item \texttt{count\_oled.c} 在同一缓冲区展开 RGB565，再调用手指计数。
+ \item \texttt{finger\_count.c} 从肤色掩膜中找手形，用距离变换定位掌心，以手腕方向确定指尖搜索方向。
+ \item 从多个尺度分离指尖分支，并补查短而横向的拇指。
+ \item 两帧确认首个结果，三帧确认切换。\texttt{oled\_spi.c} 将数字字形输出到 OLED。
+\end{itemize}
+\end{frame}
+
+\begin{frame}{板端 AI 部署实验}
+\small
+\begin{tabularx}{\textwidth}{@{}llX@{}}
+\toprule
+公开模型来源 & 板端权重 & 实板验证\\
+\midrule
+Sipeed TinyMaix MNIST & 2408 B INT8 & 手写数 0--9，100 张样本中最高分类正确 96 张，约 3.11 ms\\
+Spencer Kraisler Finger-Counter & 262968 B 混合精度 & 28×28 灰度手势，作者演示帧 10/11 最高分类正确，约 1.63 s\\
+CarlosNET & 32024 B FP32 & 同源图覆盖 0--5，277--278 ms\\
+\bottomrule
+\end{tabularx}
+\medskip
+
+发布权重 $\rightarrow$ C 常量 $\rightarrow$ GCC 交叉编译 $\rightarrow$ WCH-LinkE 烧录与校验。
+
+\medskip
+\textbf{现场版本。} 采用板端轮廓计数，返回可见的指尖坐标。上述 CNN 作为独立部署实验保留。
+\end{frame}
+
+\begin{frame}{实板验证与展示效果}
+\centering\includegraphics[width=.96\linewidth]{figs/fingertips.png}
+\medskip
+\begin{itemize}
+ \item 5 张本地 1--5 照片及其旋转、亮度变换版本，20 次实板回放全部数对。
+ \item 样本板端计算约 15--20 ms；图像请求至回复平均约 241 ms。
+ \item 视频预览实测约 30.1 帧/秒，板卡约返回 3.7 次结果/秒。
+ \item 手与脸留出间隔，观察 1--5、五指绿圈及移手后的清屏。
+\end{itemize}
+\end{frame}
+
+\begin{frame}{工程资料}
+\begin{itemize}
+ \item CH32V3xx 评估板说明书 V1.9 与评估板原理图。
+ \item \href{https://github.com/sipeed/TinyMaix}{TinyMaix}、\href{https://github.com/spencerkraisler/Finger-Counter}{Finger-Counter}、\href{https://github.com/carloscabello/keras-finger-counting-gestures}{CarlosNET} 的模型来源、部署细节和验证口径见配套技术报告。
+ \item 桌面入口为“手指识别”，固件构建、烧录脚本与源码位于 FingerCounter 工程。
+\end{itemize}
+\end{frame}
+\end{document}

@@ -1,0 +1,330 @@
+% !TEX program = xelatex
+\documentclass[UTF8,zihao=-4,a4paper,fontset=none]{ctexart}
+\usepackage[left=25.4mm,right=25.4mm,top=25.4mm,bottom=24mm]{geometry}
+\usepackage{fontspec,graphicx,booktabs,tabularx,array,tikz,amsmath,listings,tocloft,hyperref}
+\usetikzlibrary{arrows.meta,positioning}
+\setmainfont{Times New Roman}
+\setmonofont{Consolas}
+\setCJKmainfont[AutoFakeBold=2.15,AutoFakeSlant=.15]{SimSun}
+\setCJKsansfont[AutoFakeBold=2.15]{SimSun}
+\hypersetup{hidelinks,pdftitle={基于 CH32V307 的手势计数与 OLED 交互终端技术报告}}
+\ctexset{
+ section={format=\raggedright\bfseries\zihao{4},number=\chinese{section}、,aftername={},beforeskip=1.1em,afterskip=.6em},
+ subsection={format=\raggedright\bfseries\fontsize{14}{18}\selectfont,beforeskip=.85em,afterskip=.4em}
+}
+\setlength{\parindent}{2em}
+\setlength{\parskip}{.14em}
+\linespread{1.13}
+\raggedbottom
+\pagestyle{plain}
+\setcounter{tocdepth}{2}
+\renewcommand{\contentsname}{}
+\tocloftpagestyle{empty}
+\renewcommand{\cftsecfont}{\bfseries}
+\renewcommand{\cftsecpagefont}{\bfseries}
+\renewcommand{\cftsecleader}{\cftdotfill{\cftdotsep}}
+\setlength{\cftbeforesecskip}{.24em}
+\setlength{\cftbeforesubsecskip}{.06em}
+\setlength{\cftsecnumwidth}{1.7em}
+\setlength{\cftsubsecindent}{1.75em}
+\setlength{\cftsubsecnumwidth}{2.2em}
+\setlength{\cftbeforetoctitleskip}{0pt}
+\setlength{\cftaftertoctitleskip}{0pt}
+\renewcommand{\cftdotsep}{1.1}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\figcap}[1]{\par\smallskip{\small #1}\par}
+\newcommand{\tablefont}{\small\renewcommand{\arraystretch}{1.20}}
+\lstset{basicstyle=\small\ttfamily,columns=fullflexible,keepspaces=true,frame=single,breaklines=true,showstringspaces=false}
+\tikzset{process/.style={draw,align=center,minimum height=10mm,inner sep=3.5pt,font=\small},line/.style={-{Stealth[length=2mm]},line width=.7pt}}
+\begin{document}
+\thispagestyle{empty}
+\begin{center}
+{\zihao{2}\bfseries 手指计数——基于 CH32V307 的\\[3pt]手势识别与 OLED 交互终端\par}
+\vspace{7pt}
+{\fontsize{18}{23}\selectfont\bfseries 技术报告\par}
+\vspace{13pt}
+{\zihao{4}创新创意赛项目\par}
+\vspace{15pt}
+{\zihao{3}\bfseries 目录\par}
+\end{center}
+\vspace{-5pt}
+{\small\tableofcontents}
+\clearpage
+
+\section{作品概述}
+\subsection{项目背景与创意}
+我们把一只手变成了可以直观看懂的数字输入器。用户对电脑摄像头伸出一至五根手指，CH32V307 数出伸出的手指并在外接 OLED 上显示数字，电脑画面同时给出大号数字和指尖圆圈。在展示现场，台上的操作员可以看屏幕核对结果，旁观者也可以从小屏上直接看到硬件响应。
+
+项目从视觉体感交互的探索出发，最后把体验收敛到一个容易演示、可以逐步验证的任务。我们希望用户看见从图像输入到实体输出的整个过程。比如张开五指却只出现四个圆圈时，参与者可以直接看到漏数的是哪根手指，尝试改变手势，再观察小屏更新。这样把计数过程做成了可以观察和调试的交互。
+
+\subsection{设计目标与技术路线}
+\begin{enumerate}
+ \item \textbf{利用现有设备。} 沿用电脑摄像头、沁恒评估板和七针 OLED，把摄像头调用、板端计算与外接显示接成一条可重复运行的链路。
+ \item \textbf{完成 MCU 上的 AI 部署。} 选择已有权重的轻量模型，验证从模型格式、内存分配与算子实现到交叉编译与烧录的全过程。
+ \item \textbf{让现场交互持续可见。} 摄像头预览独立刷新，数字经过连续帧确认，指尖圆圈直接来自板端返回的坐标。
+\end{enumerate}
+
+\begin{center}
+\begin{tikzpicture}[node distance=6mm]
+\node[process,text width=28mm] (hand) {用户比划\\1--5 根手指};
+\node[process,text width=28mm,right=of hand] (pc) {电脑采集\\裁剪与传输};
+\node[process,text width=30mm,right=of pc] (mcu) {CH32V307\\识别与确认};
+\node[process,text width=29mm,right=of mcu] (oled) {外接 OLED\\显示数字};
+\draw[line] (hand)--(pc);\draw[line] (pc)--(mcu);\draw[line] (mcu)--(oled);
+\draw[line] (mcu.south) -- ++(0,-6mm) -| node[pos=.27,below,font=\small]{返回数字与指尖坐标} (pc.south);
+\end{tikzpicture}
+\figcap{图 1\quad 从手势输入到实体显示}
+\end{center}
+
+\clearpage
+\section{系统硬件与接口}
+\subsection{板卡与输入输出设备}
+项目使用沁恒 CH32V307V-EVT-R1 评估板，主控型号为 CH32V307VCT6。板上包含主控、WCH-LinkE 调试模块、USB 接口、3.3 V 供电引脚和 GPIO 排针。项目固件运行时读回主频为 96 MHz，实机分区为 288 KiB Flash 和 32 KiB SRAM。开发时通过 WCH-LinkE 下载并校验程序，运行时用它的 USB 转串口通道收发数据。
+
+\begin{center}
+\includegraphics[width=.56\linewidth,height=53mm,keepaspectratio]{figs/board.png}
+\figcap{图 2\quad CH32V307V-EVT-R1 评估板外观（沁恒评估板说明书，转向以便查看）}
+\end{center}
+
+\noindent\begin{tabularx}{\linewidth}{@{}p{35mm}YY@{}}
+\toprule
+设备 & 接口与连接对象 & 本项目中的作用\\
+\midrule
+电脑摄像头 & 内置摄像头或接入电脑的 USB/Type-C 摄像头，软件通过 OpenCV 调用 & 唯一视觉输入，提供手指形状及其与背景的颜色差异\\
+WCH-LinkE & 调试 USB 接电脑，板内串口桥接主控 USART1 & 下载固件和调试，运行时传输像素及计算结果\\
+CH32V307VCT6 & USART1 收图，GPIO 连接 OLED & 图像处理、模型演示、指尖计数、输出状态与显示驱动\\
+七针 OLED & 3.3 V 供电，GPIO 模拟 SPI & 输出确认后的数字，现场可从实体屏观察结果\\
+\bottomrule
+\end{tabularx}
+
+板上 USB 接口承担的任务不同。接电脑时使用手册标出的 WCH-LinkE USB 口；主控自身的高速或全速 USB 接口可以用于其他外设开发。排针提供可编程 GPIO，本项目通过这些引脚直接驱动显示模块。以工作台原型的分工来看，板卡运行需要持续响应的图像分析和显示逻辑，电脑复用现成的摄像头和桌面窗口。
+
+\clearpage
+\subsection{供电与信号接线}
+电脑摄像头由电脑管理。电脑另一条 USB 连接通向评估板的 WCH-LinkE，运行时在本机枚举为 COM7。板内 USART1 使用 PA9（TX）和 PA10（RX）。OLED VCC 接评估板 3V3，两端 GND 共地。芯片通过 PA4--PA8 输出时钟、数据、复位、数据/命令和片选信号。图 3 给出这一版实际接线的电气连接关系。
+
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=.62cm]
+\node[process,text width=29mm] (cam) at(1.6,2.5) {摄像头\\视觉输入};
+\node[process,text width=27mm] (pc) at(5.0,2.5) {Windows 电脑};
+\node[process,text width=31mm] (link) at(8.9,2.5) {板载 WCH-LinkE};
+\node[process,text width=34mm] (host) at(13.0,2.5) {CH32V307\\USART1};
+\draw[line] (cam)--node[above,font=\scriptsize]{视频} (pc);
+\draw[<->,line width=.7pt] (pc)--node[above,font=\scriptsize]{USB} (link);
+\draw[<->,line width=.7pt] (link)--node[above,font=\scriptsize]{PA9 / PA10} (host);
+\draw[thick] (2.0,.75) rectangle (5,-6.95);
+\draw[thick] (10,.75) rectangle (13,-6.95);
+\node[font=\bfseries] at(3.5,.22) {评估板排针};
+\node[font=\bfseries] at(11.5,.22) {七针 OLED};
+\foreach \leftlabel/\rightlabel/\signalname/\rowidx in {
+3V3/VCC/3.3 V 供电/1,GND/GND/公共地/2,PA5/D0/时钟 SCLK/3,
+PA7/D1/数据 MOSI/4,PA6/RES/低有效复位/5,PA8/DC/命令或数据/6,PA4/CS/低有效片选/7}{
+ \node[anchor=east,font=\small] at(4.85,-\rowidx+.65) {\leftlabel};
+ \node[anchor=west,font=\small] at(10.15,-\rowidx+.65) {\rightlabel};
+ \draw (5,-\rowidx+.65)--(10,-\rowidx+.65);
+ \node[fill=white,inner sep=2pt,font=\small] at(7.5,-\rowidx+.65) {\signalname};
+}
+\end{tikzpicture}
+\figcap{图 3\quad 视频、串口与 OLED 的供电及引脚连接}
+\end{center}
+
+D0、D1 分别为时钟和串行数据，D1 是输入端。RES 是屏幕的独立复位端，PA6 在初始化时拉低它再释放。DC 为低时传输命令，为高时传输像素。CS 在一个字节组传输期间拉低，完成后拉高。固件使用 128×64 页面寻址与 SSD1306 兼容初始化，原型已实测显示数字 1--5。
+
+接线时先按板卡丝印核对 3V3 和 GND，再接五根信号线。其中 PA4、PA5 可以在 Arduino 兼容排针上找到，分别标为 A4、A5。信号线由 MCU 单向发送，串口接收与屏幕输出使用两组独立引脚。
+
+\subsection{传感器清单与原型配置}
+演示配置中的输入传感器是摄像头，OLED 是输出器件。项目早期还评估了 8×8 MAX7219 点阵和 HC-SR04 超声波测距模块。点阵可以显示简化字形，后续由七针 OLED 承担数字显示。HC-SR04 适合提供距离信息，可用于后续增加靠近触发或交互距离提示。当前图 3 的接线只有 OLED 使用 GPIO，测距模块没有接入演示链路。
+
+\clearpage
+\section{上位机与通信设计}
+\subsection{取景、指尖叠加与软件入口}
+Windows 桌面程序由 Python、OpenCV 和 PySide6 实现，打包为 \code{手指识别.exe}。程序打开后连接板卡，点击开始才调用摄像头。主界面保留摄像头选择、开始/暂停、中央取景框和大号数字。重连与样本采集放在更多菜单中。
+
+摄像头帧先镜像，再取中心正方形区域，边长为画面短边的 70\%。屏幕预览以摄像头帧为节拍持续刷新，发送给板卡的区域单独裁剪并缩放至 64×64。板卡返回的指尖坐标在电脑端映射到中央框，计算方法为
+\[
+ X=x_0+\left\lfloor (x+0.5)L/64\right\rfloor,\qquad
+ Y=y_0+\left\lfloor (y+0.5)L/64\right\rfloor ,
+\]
+其中 $(x_0,y_0)$ 为取景框左上角，$L$ 为框的边长。电脑把绿圈叠在正在刷新的视频上，坐标超过 0.60 s 未刷新就收起圆圈。这样串口传输期间用户仍能看见手的移动。
+
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=1cm]
+\draw[thick] (0,0) rectangle (14,5.1);
+\node[anchor=west,font=\bfseries] at(.28,4.75) {手指计数};
+\node[anchor=east,font=\small] at(13.7,4.75) {摄像头 0 \quad 暂停};
+\draw (.3,.58) rectangle (10.45,4.37);
+\node[inner sep=0] at(5.38,2.48) {\includegraphics[width=3.35cm]{figs/sample5.png}};
+\draw[line width=.7pt] (3.7,.80) rectangle (7.06,4.16);
+\node[align=center] at(12.18,2.55) {{\fontsize{46}{50}\selectfont 5}\\根手指};
+\node[anchor=west,font=\small] at(.28,.28) {手放在中央绿框，手腕靠框边};
+\end{tikzpicture}
+\figcap{图 4\quad 界面布局与五指回放示意（原界面的指尖标记为绿色）}
+\end{center}
+
+\subsection{像素帧与串口协议}
+\code{counter\_window.py} 负责取景与显示，\code{board\_worker.py} 使用工作线程收发串口，\code{digit\_link.py} 构造数据包并匹配回复。程序一次等待一条请求，收到结果后取最新画面继续发送。这样通信速度低于预览帧率时，也不会积压过时的手势帧。
+
+RGB24 图像每帧需 $64\times64\times3=12288$ 字节。项目将颜色压成 RGB565，红、绿、蓝分别用 5、6、5 位表示，每帧传输 8192 字节，图像负载减少三分之一。COM7 采用 460800 baud、8N1。计入 10 字节帧头与 2 字节 CRC，仅按线路位数计算，单帧传送约 178 ms。
+
+\begin{center}
+\begin{tabular}{@{}llllll@{}}
+\toprule
+帧标识 & 序号 & 类型 & 保留 & 负载长度 & 负载与校验\\
+\midrule
+\code{DGT1}（4 B） & 2 B & 1 B & 1 B & 2 B & 8192 B + CRC16（2 B）\\
+\bottomrule
+\end{tabular}
+\figcap{表 1\quad RGB565 图像请求（类型 37）}
+\end{center}
+
+板卡以 JSON 行返回请求序号、本帧计数、已确认数字、指尖坐标和算法耗时。串口回复分段到达时，电脑保留已接收的字节，收到换行后再解析。短时超时触发有限次数的重连，恢复后发送新的画面。
+
+\section{嵌入式实现与手指计数}
+\subsection{固件结构与主循环}
+固件使用 C 语言与沁恒外设库。USART 接收中断把字节写入环形队列，主循环逐字节确认帧头、类型和长度，完整收包后核对 CRC。RGB565 像素随后从缓冲区末尾向前展开为 RGB24，这样可以在原缓冲区中完成转换，避免同时保留两份完整图像。
+
+\noindent\begin{tabularx}{\linewidth}{@{}p{55mm}Y@{}}
+\toprule
+源码文件 & 模块职责\\
+\midrule
+\code{BSP/bsp.c} & 初始化时钟、USART1、毫秒计时器和中断队列\\
+\code{Protocol/protocol.c} & 读取小端数值并计算 CRC\\
+\code{Gesture/count\_oled.c} & 状态握手、收包、图像解码、计数确认、输出 JSON\\
+\code{Gesture/finger\_count.c} & 分割手形、查找掌心和指尖、输出候选计数\\
+\code{Display/oled\_spi.c} & 屏幕初始化、数字字形展开、SPI 字节发送\\
+\bottomrule
+\end{tabularx}
+
+\subsection{掌心定位、指尖分离与拇指处理}
+\begin{enumerate}
+ \item \textbf{形成手形掩膜。} 从 RGB 计算色度 Cb、Cr，并结合红色通道强度和通道差值筛出肤色像素。使用 3×3 邻域修补小孔并抑制孤立点，保留相邻手指之间的空隙。
+ \item \textbf{选出有手腕依据的区域。} 以广度优先搜索遍历连通区域，结合区域大小和取景框边缘接触选择手形。与多个边缘接触的大区域容易来自脸与手相连，作为不确定输入处理。
+ \item \textbf{定位掌心与朝向。} 用两遍近似距离变换计算前景像素到轮廓的距离，在手形内部找距离峰值作为掌心，峰值给出局部尺度。取景框边缘的连续接触段提供手腕方向，因此横着伸手也能沿手腕反方向分析指尖。
+ \item \textbf{分开手指并汇总。} 以掌心为中心，逐级扩大排除区域。掌心外的独立分支给出指尖候选，至少两个径向尺度支持同一个计数才接受它。四根长指之外还会检查独立、较短、向侧面伸出的候选，以补足容易漏掉的拇指。
+\end{enumerate}
+
+\begin{center}
+\begin{tikzpicture}[node distance=5mm]
+\node[process,text width=30mm] (a) {肤色分割\\提取手形};
+\node[process,text width=30mm,right=of a] (b) {距离变换\\确定掌心};
+\node[process,text width=30mm,right=of b] (c) {径向分支\\定位指尖};
+\node[process,text width=30mm,right=of c] (d) {多尺度确认\\补查拇指};
+\draw[line](a)--(b);\draw[line](b)--(c);\draw[line](c)--(d);
+\end{tikzpicture}
+\figcap{图 5\quad 一帧图像的板端手指计数过程}
+\end{center}
+
+\subsection{数字确认与 OLED 输出}
+固件把单帧计数和实际显示分别保存。首次显示需要两帧一致，已经有数字时需要连续三帧支持新值。遇到一两帧遮挡或误计时保留上次确认结果，连续三帧没有有效手形就清屏。这个逻辑也用于电脑端的大号数字，窗口与 OLED 因而使用同一个显示状态。
+
+OLED 端为 1--5 保存小型位图字形。固件把 8×8 逻辑网格按 7 倍映射到居中的 56×56 显示区域，生成 1024 字节页缓冲区，再由 PA5 和 PA7 逐位发出命令及像素数据。数字变化时才重画小屏，持续比同一个数字时避免重复刷新。
+
+\noindent\begin{minipage}{\linewidth}
+\begin{lstlisting}[language=C,caption={当前固件处理一帧的核心操作（据源码节选）}]
+finger_count(packet + 10, &r);
+elapsed = bsp_ms() - begin;
+runs++;
+accepted = stabilize(r.count, bsp_ms());
+\end{lstlisting}
+\end{minipage}
+\par \code{finger\_count} 给出本帧计数与指尖，\code{stabilize} 调用显示函数更新 OLED，并维护返回给上位机的确认状态。
+
+当前固件 BIN 为 17048 B。帧缓冲、分割掩膜、连通区域队列与 OLED 页缓冲均静态分配，SRAM 布局由链接脚本约束。把收图、图像计算和屏幕驱动分成模块后，各环节可以分别使用固定样本、状态请求和数字显示来检查。
+
+\section{开源模型选型与板端部署}
+\subsection{三条模型验证路线}
+项目使用已有的预训练权重开展实板部署。我们先验证小模型能否在有限内存下完成图像到结果的计算，再用来自真实摄像头的手势图比较交互效果。表 2 列出主要路线。
+
+\begin{center}
+{\tablefont\begin{tabularx}{\linewidth}{@{}p{36mm}p{28mm}YY@{}}
+\toprule
+模型与出处 & 板端权重 & 输入与任务 & 实板验证\\
+\midrule
+Sipeed TinyMaix MNIST & 2408 B，INT8 & 28×28 灰度，手写数字 0--9 & 100 张公开测试样本中最高分类 96 张正确，平均约 3.11 ms\\
+Spencer Kraisler Finger-Counter & 262968 B，混合精度 & 28×28 灰度，手指数 0--5 & 11 张作者演示图中最高分类 10 张正确，约 1.63 s/帧\\
+CarlosNET（公开 Keras 权重） & 32024 B，FP32 & 128×128 灰度，手指数 0--5 & 同源参考图覆盖 0--5，板端计算 277--278 ms\\
+\bottomrule
+\end{tabularx}}
+\figcap{表 2\quad 模型部署路径与对应测试口径}
+\end{center}
+
+TinyMaix 采用 Apache-2.0 许可证。项目沿用其预量化的 MNIST 示例权重，固定于提交 \code{0532eceb}。另外两款手势模型使用各作者发布的 HDF5 权重。Finger-Counter 与 CarlosNET 分别固定于提交 \code{ebef04b5} 和 \code{6528a131}。
+
+\subsection{权重转换、内存规划与烧录}
+TinyMaix 路线将预训练 INT8 数组编译进 Flash，固定分配 1464 B 推理工作区。图像输入经量化后调用 \code{tm\_run}。手势路线则使用脚本解析 HDF5，对照预期层形状与数值类型，将已训练权重导出为 C 常量数组。
+
+Finger-Counter 原始权重包含四层卷积及全连接层。移植时将卷积权重量化为 INT8，将第一全连接层按 64 个权重一组转换为 INT4，保留末层的 FP32 权重。中间结果按行计算，三行循环缓冲保留后续卷积所需的激活。最终固件为 279716 B，模型计算工作区为 16588 B。常用卷积权重放在较低的 Flash 地址后，同一配置由约 5.86 s 缩短至约 1.63 s，部署时因此同时检查编译布局和板上实际耗时。
+
+CarlosNET 的输入原始规格为 128×128 灰度。电脑发送 64×64 RGB 图像，MCU 内完成灰度转换和两倍采样。板端使用原始 FP32 权重，融合卷积和池化，并用五行缓存限制中间特征图的内存占用，其计算工作区为 8544 B。
+
+编译以 WCH RISC-V GCC 12 为工具链，使用 RV32IMAFC 指令集、\code{ilp32f} ABI 和 \code{-O2}。C 源码与常量权重链接为 ELF，再生成 HEX 与 BIN；通过 WCH-LinkE 和 OpenOCD 备份原固件、写入新固件并校验。重启后读回固件版本、就绪状态和真实图像的运算结果，完成从模型文件到单板运行的验证。
+
+\subsection{从模型验证到现场实现}
+手势模型帮助我们验证了部署链路，也让我们看到固定取景分类器在真实画面中的问题。原模型在公开演示图上能区分手势，在实际摄像头画面里却经常把多种姿势判成五指。换用较小的 CarlosNET 后，计算速度提高，真实画面中的部分姿势仍混淆。结合本作品只需要“伸出了几根手指”的设定，现场演示采用针对手形的轮廓计数固件 FingerCount4。轻量 CNN 部署保留为独立可复现的实验，演示端通过板卡给出的指尖坐标展示每一根被计入的手指。
+
+\section{系统验证与竞赛演示}
+\subsection{实板结果与响应指标}
+\begin{center}
+{\tablefont\begin{tabularx}{\linewidth}{@{}p{40mm}p{35mm}Y@{}}
+\toprule
+项目 & 实测结果 & 测试条件\\
+\midrule
+Windows 视频预览 & 30.1 帧/秒 & 打包后的程序、真实摄像头、同时与板卡通信\\
+板卡结果返回频率 & 约 3.7 次/秒 & 同一运行测试，28 条板端响应\\
+串口与板端往返 & 平均约 241 ms & 一次图像请求至收到板端回复，含传输\\
+轮廓计数计算 & 约 15--20 ms & 1--5 有效样本及其旋转、亮度变换版本\\
+1--5 回放 & 20 次计数全部正确 & 5 张本地照片及其 15 个派生版本\\
+显示防跳变 & 稳定显示、切换、清屏均通过 & 实板交替送入手势三、空帧和手势四，再移除输入\\
+\bottomrule
+\end{tabularx}}
+\figcap{表 3\quad 当前演示固件与上位机联合验证}
+\end{center}
+
+20 次回放覆盖原照片、旋转 90°、亮度降低 8\% 和提高 6\%。它的用途是检查已有手势在这些变化下能否继续工作。图 6 展示一至五根手指的板端定位结果。手与脸接触形成同一块肤色区域时，当前算法会倾向于留空。现场手与脸留出间距能让轮廓更清晰。
+
+\begin{center}
+\includegraphics[width=\linewidth]{figs/fingertips.png}
+\figcap{图 6\quad 本地样本及板端指尖坐标回放（按 1、2、3、4、5 排列）}
+\end{center}
+
+\subsection{现场演示步骤}
+\begin{enumerate}
+ \item 将评估板 WCH-LinkE USB 接电脑，并按图 3 连接 OLED，再打开桌面“手指识别”。
+ \item 在软件显示已连接后点击开始。使用中央绿框取景，手腕靠近框边，手指和脸在画面中留出间距。
+ \item 依次比出 1--5，观察窗口大号数字、绿圈和 OLED 的对应关系。张开五指时，可以用圆圈查看拇指是否计入。
+ \item 将手移开，观察数字清屏；再次伸手，观察系统重新确认。演示结束后点击暂停。
+\end{enumerate}
+
+\section{总结与展望}
+这个作品把已有摄像头、低资源 MCU 和外接显示组合成了可操作的手势数字终端。我们完成了开源 INT8 数字模型、混合精度手势 CNN 和小型 FP32 手势 CNN 的实板验证，也为展示环节实现了定位指尖、稳定计数和双端反馈。项目中最有价值的取舍来自实际测试：模型权重需要适合存储，运行时需要适合 SRAM，最终交互还要适合现场图像与传输节拍。
+
+后续可以从更稳的前景分离入手，补充不同手形、光线、角度和背景的独立测试。保留输入为像素、输出为数字与坐标的接口后，若接入板载摄像头或更轻量的手部定位模型，显示驱动和上位机逻辑可以继续复用。手指数字也可以作为后续菜单选择或互动装置的输入。
+
+\clearpage
+\section{附录}
+\subsection{工程入口与复现路径}
+\noindent\begin{tabularx}{\linewidth}{@{}p{57mm}Y@{}}
+\toprule
+文件或入口 & 运行与复现用途\\
+\midrule
+手指识别.exe & 打开演示界面，连接板卡后点击开始。\\
+\code{launch.py} & 上位机源码入口，界面和采集代码在 \code{counter\_window.py}。\\
+\code{build\_firmware.ps1} & 交叉编译并生成 \code{FingerCount.elf}。\\
+\code{flash\_firmware.ps1} & 通过 WCH-LinkE 备份、写入并校验。\\
+\code{export\_finger\_counter.py} & 位于早期 AirBall 工程。导出手势 CNN 混合精度权重，构建目标为 \code{GestureOLED}。\\
+\code{export\_signnet.py} & 加参数 \code{--model carlosnet} 导出 CarlosNET，构建目标为 \code{CarlosOLED}。\\
+\bottomrule
+\end{tabularx}
+
+FingerCounter 的数据目录收录“性能实测.json”和“居中稳定版.json”。早期模型实测位于 AirBall 的 reports 目录，对应手势 CNN 部署与 TinyMaix 手写数字实验。
+
+\subsection{资料与模型来源}
+\begin{enumerate}
+ \item 南京沁恒微电子，\textit{CH32V3xx 评估板说明及应用参考} V1.9，及评估板原理图，随 CH32V307 EVT 包提供。 \href{https://www.wch.cn/products/CH32V307.html}{产品资料页}
+ \item Sipeed，TinyMaix 推理库与预量化 MNIST 示例。 \href{https://github.com/sipeed/TinyMaix/tree/0532eceb92097dc97fb39b1d01a41f6736eb51bb}{TinyMaix 固定版本}
+ \item Spencer Kraisler，Finger-Counter 及预训练卷积权重。 \href{https://github.com/spencerkraisler/Finger-Counter}{项目仓库}
+ \item Carlos Cabello 等，Keras 手指计数，CarlosNET 增强训练版权重。 \href{https://github.com/carloscabello/keras-finger-counting-gestures/tree/6528a13168672a62739b2b2655570fd92b432c42}{CarlosNET 固定版本}
+ \item OpenCV，轮廓与形状分析文档。 \href{https://docs.opencv.org/4.x/dd/d49/tutorial_py_contour_features.html}{Contour Features}
+\end{enumerate}
+\end{document}

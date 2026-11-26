@@ -1,0 +1,492 @@
+% !TEX program = xelatex
+\documentclass[aspectratio=169,11pt]{beamer}
+\usepackage{fontspec,xeCJK,graphicx,booktabs,tabularx,array,tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\setmainfont{Times New Roman}
+\setsansfont{Times New Roman}
+\setmonofont{Consolas}
+\setCJKmainfont[AutoFakeBold=2.15]{SimSun}
+\setCJKsansfont[AutoFakeBold=2.15]{SimSun}
+\usefonttheme{serif}
+\setbeamercolor{normal text}{fg=black,bg=white}
+\setbeamercolor{structure}{fg=black}
+\setbeamercolor{frametitle}{fg=black,bg=white}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{itemize item}{\textbullet}
+\setbeamertemplate{footline}{\hspace{5mm}\small\insertsectionhead\hfill\insertframenumber\,/\,\inserttotalframenumber\hspace{5mm}\vspace{2.5mm}}
+\setbeamerfont{frametitle}{series=\bfseries,size=\Large}
+\setbeamersize{text margin left=8mm,text margin right=8mm}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\takeaway}[1]{\par\smallskip\noindent\textbf{记住}\quad #1\par}
+\newcommand{\noteunder}[1]{{\scriptsize #1\par}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\tikzset{box/.style={draw,align=center,text width=24mm,minimum height=11mm,inner sep=3pt,font=\small},arrow/.style={-{Stealth[length=2mm]},thick}}
+\title{\textbf{手指计数项目入门教程}}
+\subtitle{从打开软件，到读懂 CH32V307 的 C 代码}
+\institute{创新创意赛项目学习与实操}
+\date{}
+\begin{document}
+
+\section{总览}
+\begin{frame}
+\titlepage
+\centering 适合刚开始学 C、第一次接触单片机的同学
+\end{frame}
+
+\begin{frame}{先看懂我们做了什么}
+对着摄像头伸出一至五根手指，电脑画面会显示数字和指尖圆圈，桌上的 OLED 也会显示同一个数字。
+
+\medskip
+\centering
+\begin{tikzpicture}[node distance=5mm]
+\node[box] (cam) {摄像头\\采集图像};
+\node[box,right=of cam] (pc) {电脑\\裁剪、传图};
+\node[box,right=of pc] (board) {CH32V307\\识别、计数};
+\node[box,right=of board] (oled) {OLED\\显示数字};
+\draw[arrow] (cam)--(pc);
+\draw[arrow] (pc)--(board);
+\draw[arrow] (board)--(oled);
+\draw[arrow] (board.south)--++(0,-5mm)-|node[pos=.25,below,font=\scriptsize]{返回数字和指尖坐标}(pc.south);
+\end{tikzpicture}
+\par\medskip
+\raggedright
+\textbf{我们为什么做它？} 现有评估板上有可编程引脚和调试串口，手头又有摄像头和小屏。把它们串起来，可以用手势直接控制实体显示。圆圈让人看得见板卡究竟数到了哪些手指。
+\end{frame}
+
+\section{一、先把软件跑起来}
+\begin{frame}{第 1 步｜确认桌面上的三样设备}
+\begin{columns}[T,onlytextwidth]
+\column{.50\textwidth}
+\begin{enumerate}
+\item \textbf{电脑与摄像头}。内置摄像头可以直接选用。外接摄像头用 USB 接电脑。
+\item \textbf{CH32V307 评估板}。用 USB 数据线把板载 WCH-LinkE 口接到电脑。
+\item \textbf{七针 OLED}。按后面的接线页检查 VCC、GND 和五根信号线。
+\end{enumerate}
+\column{.44\textwidth}
+\centering
+\includegraphics[width=\linewidth,height=50mm,keepaspectratio]{figs/board.png}
+\noteunder{沁恒 CH32V307V-EVT-R1 评估板\\图源为沁恒评估板说明书}
+\end{columns}
+\medskip
+\textbf{已配好的套件}可以直接进入下一步。需要重接小屏时，先断开评估板电源，再按接线页操作。
+\end{frame}
+
+\begin{frame}{第 2 步｜打开「手指识别」}
+\begin{columns}[T,onlytextwidth]
+\column{.56\textwidth}
+\centering
+\includegraphics[width=\linewidth,height=45mm,keepaspectratio]{figs/open.png}\par
+\noteunder{项目原界面，已连接、等待开始的状态示意}
+\column{.40\textwidth}
+\begin{enumerate}
+\item 双击桌面「手指识别」，或打开项目根目录的 \code{手指识别.exe}。
+\item 左上角出现「已连接」，表示电脑和板卡已经互相确认。
+\item 右上角先选择「摄像头 0」，再点「开始」。
+\end{enumerate}
+\end{columns}
+\medskip
+复制给同学使用时，带上整个 FingerCounter 文件夹，让 exe 和「程序依赖」目录放在一起。原板卡已经烧录，首次演示可以直接运行。
+\end{frame}
+
+\begin{frame}{第 3 步｜把手放进绿框，认识三个反馈}
+\begin{columns}[T,onlytextwidth]
+\column{.57\textwidth}
+\centering\includegraphics[width=\linewidth,height=45mm,keepaspectratio]{figs/running.png}\par
+\noteunder{项目原界面回放，使用保存的五指图与板卡返回的坐标}
+\column{.39\textwidth}
+\begin{itemize}
+\item \textbf{绿框}是板卡看到的图像范围。单手放进去，手腕靠框边。
+\item \textbf{绿圈}标记板卡找到的指尖。伸出五根只见四圈时，可以查看漏掉哪根。
+\item \textbf{大号数字}是稳定确认后的计数，OLED 使用同一个确认结果。
+\end{itemize}
+\end{columns}
+\medskip
+先伸出食指，再依次比 2--5。每个手势稳定约一秒，五指时让拇指和其他手指之间留出间隙。
+\end{frame}
+
+\begin{frame}{第 4 步｜做一次完整演示}
+\begin{enumerate}
+\item \textbf{只伸出食指。} 让指尖进入框内，观察一枚圆圈和数字 1。
+\item \textbf{从 1 变成 3。} 短暂过渡时保留前一个数字，手势稳定后窗口和 OLED 一起切换。
+\item \textbf{张开五指。} 找找每个圆圈的位置，特别注意偏向一侧的拇指。
+\item \textbf{移开手。} 等待窗口出现“—”并观察小屏清空。
+\item \textbf{点「暂停」或关闭窗口。} 软件释放摄像头，板卡清除显示。
+\end{enumerate}
+\medskip
+想留下一次误计的画面，可以在预览窗口按下实际伸出的手指数（1--5）。软件会保存绿框里的图片和对应数字到「数据/实测图片」。
+\end{frame}
+
+\begin{frame}{遇到问题时，先判断卡在哪一段}
+\small
+\renewcommand{\arraystretch}{1.35}
+\begin{tabularx}{\textwidth}{@{}p{30mm}p{34mm}Y@{}}
+\toprule
+现象 & 对应环节 & 第一项检查\\
+\midrule
+左上角显示未连接 & 电脑与板卡通信 & 核对 WCH-LinkE USB 数据线。关闭重复打开的软件，再从更多菜单选择「重新连接板卡」。\\
+已连接但没有画面 & 摄像头采集 & 暂停后换摄像头编号 1 或 2，确认没有被视频会议软件占用。\\
+有画面但没有数字 & 板端没有确认手势 & 查看手是否完整入框、手腕是否靠边、脸是否贴着手。手停约一秒再观察。\\
+有数字，绿圈少一个 & 指尖漏计 & 看是哪根手指。五指时通常先确认拇指与掌边有清楚的空隙。\\
+窗口有数字，OLED 暗 & 屏幕供电或信号 & 核对 VCC→3V3、GND→GND，以及 D0、D1、RES、DC、CS。\\
+\bottomrule
+\end{tabularx}
+\end{frame}
+
+\section{二、硬件与接线}
+\begin{frame}{为什么选这些设备？}
+\begin{itemize}
+\item \textbf{摄像头是本版的传感器。} 它把光变成像素，提供手、背景与手指间隙的图像。复用电脑摄像头可以直接获得画面。
+\item \textbf{评估板是可编程控制器。} CH32V307 用来接收像素、跑 C 算法并驱动屏幕。板上的串口和 GPIO 让一个小板能同时接收与输出。
+\item \textbf{OLED 是输出设备。} 小屏给出靠近设备就能看见的结果，电脑画面用来观察实际数到了哪些指尖。
+\item \textbf{WCH-LinkE 是通信与调试桥。} USB 一端接电脑，板内一端接主控。开发时负责下载，运行时负责转发串口数据。
+\end{itemize}
+\takeaway{早期考虑过超声测距和 LED 点阵。现场版以摄像头采集手势，七针 OLED 输出数字。}
+\end{frame}
+
+\begin{frame}{在板卡上要认识哪几件东西？}
+\begin{columns}[T,onlytextwidth]
+\column{.48\textwidth}
+\centering
+\includegraphics[width=\linewidth,height=55mm,keepaspectratio]{figs/board.png}
+\noteunder{同一块板上有主控、调试模块、USB 口与 GPIO 排针}
+\column{.48\textwidth}
+\begin{itemize}
+\item \textbf{MCU} 就是单片机芯片，内部有处理器、存储器和接口电路。
+\item \textbf{Flash} 保存编译后的程序，断电后仍在。本项目实机配置为 288 KiB。
+\item \textbf{SRAM} 放运行时变量、图像和屏幕缓冲。实机配置为 32 KiB。
+\item \textbf{GPIO} 是程序可控制的引脚。用它输出高、低电平，可以控制屏幕线。
+\end{itemize}
+\end{columns}
+\end{frame}
+
+\begin{frame}{两个 USB 连接各做什么？}
+\centering
+\begin{tikzpicture}[node distance=5mm]
+\node[box] (cam) {摄像头};
+\node[box,right=of cam] (pc) {电脑};
+\node[box,right=of pc] (link) {WCH-LinkE};
+\node[box,right=of link] (chip) {CH32V307\\USART1};
+\draw[arrow] (cam)--(pc);
+\draw[<->,thick] (pc)--(link);
+\draw[<->,thick] (link)--(chip);
+\node[font=\scriptsize] at ([yshift=7mm]$(cam)!0.5!(pc)$) {USB 或电脑内置};
+\node[font=\scriptsize] at ([yshift=7mm]$(pc)!0.5!(link)$) {调试 USB 口};
+\node[font=\scriptsize] at ([yshift=7mm]$(link)!0.5!(chip)$) {板内串口};
+\end{tikzpicture}
+\par\medskip
+\raggedright
+电脑打开摄像头后，把裁剪好的像素发到串口。WCH-LinkE 将数据送给主控。主控 \textbf{PA10 是 RX（接收）}，\textbf{PA9 是 TX（发送）}，返回数据按原路送回电脑。
+
+\medskip
+本机的调试串口曾显示为 COM7。换电脑后编号由 Windows 分配，应以实际出现的 WCH-Link 串口为准。正常运行时用板上的 WCH-LinkE USB 口。
+\end{frame}
+
+\begin{frame}{七针 OLED 怎么接？}
+\small
+\renewcommand{\arraystretch}{1.12}
+\begin{tabularx}{\textwidth}{@{}p{17mm}p{22mm}p{31mm}Y@{}}
+\toprule
+OLED 丝印 & 评估板引脚 & 信号作用 & 为什么放这里\\
+\midrule
+VCC & 3V3 & OLED 的电源 & 实物模块在 3.3 V 下工作。\\
+GND & GND & 公共地 & 两端以同一电位为基准判断高低电平。\\
+D0 & PA5（A5） & SPI 时钟 SCLK & 固件让 PA5 给出读取每一位的时刻。\\
+D1 & PA7 & SPI 数据 MOSI & 固件在 PA7 输出将要读取的数据位。\\
+RES & PA6 & 屏幕复位 & 初始化时拉低，由 PA6 独立控制。\\
+DC & PA8 & 命令或数据选择 & 固件用 PA8 区分配置字节和像素。\\
+CS & PA4（A4） & 片选 & 固件在传输前拉低、结束后拉高。\\
+\bottomrule
+\end{tabularx}
+\medskip
+\textbf{先断电。} 找到板上的 3V3、GND 和 PA 引脚，再对照 OLED 丝印逐根接线。
+\end{frame}
+
+\begin{frame}{按线一根一根核对}
+\begin{columns}[c,onlytextwidth]
+\column{.61\textwidth}
+\centering
+\begin{tikzpicture}[x=1cm,y=.62cm]
+\draw[thick] (0,.9) rectangle (2.35,-6.45);
+\draw[thick] (5.6,.9) rectangle (7.65,-6.45);
+\node[font=\bfseries] at(1.17,.41) {板卡排针};
+\node[font=\bfseries] at(6.63,.41) {七针 OLED};
+\foreach \a/\b/\labeltext/\n in {3V3/VCC/供电/0,GND/GND/共地/1,PA5/D0/时钟/2,PA7/D1/数据/3,PA6/RES/复位/4,PA8/DC/数据或命令/5,PA4/CS/片选/6}{
+ \node[anchor=east,font=\small] at(2.19,-\n) {\a};
+ \node[anchor=west,font=\small] at(5.77,-\n) {\b};
+ \draw (2.35,-\n)--(5.6,-\n);
+ \node[fill=white,inner sep=2pt,font=\small] at(3.97,-\n) {\labeltext};
+}
+\end{tikzpicture}
+\column{.34\textwidth}
+\begin{enumerate}
+\item 一端看屏幕丝印，另一端看板卡丝印。
+\item 电源线和地线各走一根，信号各走一根。
+\item 对照核完七根，再插 WCH-LinkE USB。
+\end{enumerate}
+\small OLED 的 RES 是小屏复位，接板上的 PA6。
+\end{columns}
+\end{frame}
+
+\begin{frame}{为什么 D0 接 PA5、D1 接 PA7？}
+这些对应关系来自项目的屏幕驱动。板卡引脚名是 \code{PA5}，意思是 GPIO A 组的第 5 位。屏幕的 \code{D0} 则是模块上给时钟线的名字。
+
+\begin{enumerate}
+\item 先设置 \textbf{DC}，告诉屏幕即将收到命令还是像素。
+\item 把 \textbf{CS} 拉低，选中屏幕。
+\item 在 \textbf{PA7} 放好一位 0 或 1，随后让 \textbf{PA5} 产生时钟边沿，屏幕在该时刻读取数据。
+\item 重复八次发完一个字节，随后继续发送下一字节。收尾时把 CS 拉高。
+\end{enumerate}
+\takeaway{这是用 C 代码控制 GPIO 来模拟 SPI。换引脚时需要同时修改接线和驱动定义，两个端点的功能才能对应。}
+\end{frame}
+
+\section{三、跟着一帧图像读代码}
+\begin{frame}{电脑软件怎样把图像变成板卡能收的数据？}
+\begin{enumerate}
+\item \code{launch.py} 打开窗口。点「开始」后，OpenCV 用 \code{VideoCapture} 打开选中的电脑摄像头。
+\item \code{counter\_window.py} 读入画面并镜像，裁出中央绿框。比如 640×480 画面中，框的边长是短边的 70\%，即 336 像素。
+\item 裁出的图缩放为 64×64，每个像素压成 2 字节，得到 $64\times64\times2=8192$ 字节的负载。
+\item \code{board\_worker.py} 在后台发送最新一帧。等待板卡结果的同时，窗口继续更新摄像头预览。
+\end{enumerate}
+\takeaway{绿框同时决定了板卡看到的范围。先缩图再传输，可以减少串口的数据量。}
+\end{frame}
+
+\begin{frame}{用一个例子看懂「裁剪」和绿圈}
+\begin{columns}[c,onlytextwidth]
+\column{.47\textwidth}
+\centering
+\begin{tikzpicture}[x=.67cm,y=.67cm]
+\draw (0,0) rectangle (8,6);
+\draw[very thick] (1.9,.9) rectangle (6.1,5.1);
+\fill (1.9,5.1) circle (1.3pt);
+\node[below right,font=\scriptsize] at(1.9,5.1) {左上角 $(152,72)$};
+\node at(4,3) {中央裁剪区域};
+\node[font=\small] at(4,-.40) {电脑图像 640×480};
+\node[font=\small,rotate=90] at(6.45,3) {边长 336 像素};
+\end{tikzpicture}
+\column{.49\textwidth}
+\begin{itemize}
+\item 横坐标从左向右，纵坐标从上向下。中央框左上角用「剩下的宽、高各除以二」求出。
+\item 板卡只收到这块区域缩小后的 64×64 图。板卡回复的指尖坐标也属于这张小图。
+\item 画圈时，按边长比例放大坐标，再加上框左上角的位置，就能回到原画面。
+\end{itemize}
+\end{columns}
+\end{frame}
+
+\begin{frame}{板卡 C 代码从哪里读起？}
+\small
+\renewcommand{\arraystretch}{1.28}
+\begin{tabularx}{\textwidth}{@{}p{43mm}Y@{}}
+\toprule
+建议打开的文件 & 先找这个函数，再看它的任务\\
+\midrule
+\code{Gesture/count\_oled.c} & \code{main} 是入口，先初始化，再不断收包。\\
+\code{BSP/bsp.c} & \code{bsp\_init} 配串口和时钟。\code{bsp\_read} 让主循环从队列取一个字节。\\
+\code{Gesture/count\_oled.c} & \code{received} 检查数据包、解码图像、调用计数算法。\\
+\code{Gesture/finger\_count.c} & \code{finger\_count} 从像素找到手形、掌心和指尖。\\
+\code{Gesture/count\_oled.c} & \code{stabilize} 决定结果何时生效，并调用显示函数。\\
+\code{Display/oled\_spi.c} & \code{oled\_spi\_draw} 将数字扩成像素并写给 OLED。\\
+\bottomrule
+\end{tabularx}
+\medskip
+这些相对路径都从「源码/firmware」开始。在编辑器中搜索函数名，比从头逐行翻文件更容易找到主线。
+\end{frame}
+
+\begin{frame}[fragile]{读 C 第一步｜上电后，为什么一直在循环？}
+\small 根据 \code{count\_oled.c} 的 \code{main()} 改写的阅读示例。
+\begin{verbatim}
+bsp_init();         // Configure the board and serial port
+oled_spi_init(0);   // Initialize the OLED
+show(-1);           // Blank the screen
+status(0);          // Send a startup status message
+
+for (;;) {
+    // Read incoming bytes, assemble a packet,
+    // and call received() when the packet is complete.
+}
+\end{verbatim}
+\begin{itemize}
+\item 普通 C 练习通常处理一次输入就结束。这里要持续等下一帧，所以 \code{for (;;)} 一直运行。
+\item 初始化只做一次，收图、计数和显示都在循环里按需执行。
+\end{itemize}
+\end{frame}
+
+\begin{frame}{读 C 第二步｜串口字节怎样凑成一整张图？}
+\begin{itemize}
+\item 字节到达时，USART 接收中断先把它放进 \code{rx[512]} 环形队列。可以把它想成一列带读写位置的小格子。
+\item 主循环从队列取字节。看见 \code{DGT1} 才开始收一包，并记录已收到多少字节。
+\item 收到 10 字节头部后，读出类型和长度。类型 37 表示本项目的 RGB565 图像。
+\item 图像和末尾校验字节全部收到后，才调用 \code{received()}。CRC16 是对所收字节计算的校验值，匹配后才处理图像。
+\end{itemize}
+\takeaway{512 字节是串口的临时队列。完整的一帧图放在另一个更大的 \code{packet} 数组里。}
+\end{frame}
+
+\begin{frame}[fragile]{读 C 第三步｜用指针把图像交给算法}
+\begin{verbatim}
+FingerCount r;
+finger_count(packet + 10, &r);
+accepted = stabilize(r.count, bsp_ms());
+\end{verbatim}
+\begin{itemize}
+\item \code{packet + 10} 指向数组里第 10 个下标，跳过前面的 10 字节包头。
+\item \code{FingerCount r} 是一份结果结构体。它可以一起存手指数、掌心和最多五个指尖坐标。
+\item \code{\&r} 把结构体的地址交给函数，函数可以将结果写到 \code{r} 里。读 \code{r.count} 就得到这帧数出的手指数量。
+\item \code{bsp\_ms()} 给出毫秒计时，\code{stabilize} 会利用时间和连续帧来管理显示。
+\end{itemize}
+\end{frame}
+
+\begin{frame}{为什么每像素从 2 字节展开回 3 字节？}
+电脑用 RGB565 传输更省带宽。计数算法使用 RGB 通道做颜色判断，所以 MCU 收到后把每个颜色通道展开。
+
+\medskip
+\centering
+\begin{tabular}{@{}llll@{}}
+\toprule
+图像格式 & 红、绿、蓝占用 & 每个像素 & 64×64 一帧\\
+\midrule
+RGB565 & 5 位、6 位、5 位 & 2 B & 8192 B\\
+RGB24 & 8 位、8 位、8 位 & 3 B & 12288 B\\
+\bottomrule
+\end{tabular}
+\par\medskip
+\raggedright
+\textbf{为什么解码时从最后一个像素往前写？} 2 字节变 3 字节后会占更多位置。如果从开头写，可能盖住下一像素还未读取的颜色。从末尾向前展开，可以直接复用用于接收的较大数组。
+\end{frame}
+
+\begin{frame}{算法第一步｜把「像手的像素」挑出来}
+\begin{itemize}
+\item 彩色图里，每个像素都有红、绿、蓝数值。算法计算颜色差异有关的两个量 \code{Cb} 和 \code{Cr}，再用几个阈值判断是否接近肤色。
+\item 把接近肤色的像素标记为 1，其余标记为 0，得到一张黑白图，称为\textbf{二值掩膜}。
+\item 看每个像素周围的 3×3 小邻域。填掉少量小孔，去掉孤立的点，使手形更连续。
+\item 颜色相似的物体也会被标成 1。后面还要用连通区域、手腕位置和形状进一步筛选。
+\end{itemize}
+\takeaway{二值图只记录「这个格子是不是候选前景」。它是后续数手指的起点。}
+\end{frame}
+
+\begin{frame}{算法第二步｜找到手形和掌心}
+\begin{enumerate}
+\item \textbf{找连通区域。} 从一个标为 1 的格子出发，把上下左右连着的 1 一起访问。代码用队列记录等待访问的格子，这种做法叫广度优先搜索（BFS）。
+\item \textbf{挑选手形。} 检查区域大小，以及是否有一段轮廓靠近框边。手腕从框边进入的区域更符合演示中的手形。
+\item \textbf{确定掌心。} 计算手形内部的像素离边界有多远。掌心通常比手指宽，内部离边界更远的点可以作为掌心候选。
+\item \textbf{确定方向。} 根据手腕靠近哪条边，向手腕的反方向找伸出的手指。
+\end{enumerate}
+\takeaway{可以把它想成在二值图里找一块连起来的手，再在这块形状里找最宽的位置。}
+\end{frame}
+
+\begin{frame}{算法第三步｜把手指一根一根分开}
+\begin{enumerate}
+\item 在掌心周围排除一个近似圆形的区域。留在圆外且朝向手指的部分，可能是几段分开的手指。
+\item 每段区域中离掌心最远的点可作指尖候选。算法用几个不同半径重复检查，减少一次分割带来的误计。
+\item 如果已找到四根较长的手指，再查找较短、向侧面伸出且与其他候选分开的拇指。
+\item 返回计数和指尖坐标，电脑用这些坐标在预览上画圈。
+\end{enumerate}
+\centering
+\includegraphics[width=.74\linewidth]{figs/fingertips.png}\par
+\noteunder{保存的 1--5 样本及板端返回的指尖，按 1 到 5 排列}
+\end{frame}
+
+\begin{frame}{为什么数字要等两帧或三帧才变？}
+\begin{columns}[T,onlytextwidth]
+\column{.49\textwidth}
+\textbf{本帧数到的值}是这一张图的答案。\\[3pt]
+\textbf{屏幕显示的值}是连续几帧确认后的答案。
+\begin{itemize}
+\item 首次显示数字看连续两帧。
+\item 已显示数字后，新数字要连续三帧一致。
+\item 手移开后，确认没有手形就清屏。
+\end{itemize}
+\column{.47\textwidth}
+\small
+\begin{tabular}{@{}llllll@{}}
+\toprule
+输入帧 & 1 & 2 & 3 & 4 & 5\\
+\midrule
+数到 & 3 & 3 & 4 & 3 & 3\\
+显示 & — & 3 & 3 & 3 & 3\\
+\bottomrule
+\end{tabular}
+\medskip
+
+第 3 帧偶尔多了一根，屏幕仍显示 3。稳定后再切换，可以减少闪烁。
+\end{columns}
+\end{frame}
+
+\begin{frame}{读 C 第四步｜数字怎么在 OLED 上亮起来？}
+\begin{itemize}
+\item 固件用数组存数字 1--5 的点阵字形。一个数字就是几行二进制，每个置位表示该位置需要亮起来。
+\item \code{show(n)} 选取相应字形，转换成 8×8 的逻辑网格。随后 \code{oled\_spi\_draw} 把它放大为 56×56，居中放在 128×64 的显示区。
+\item 缓冲区把一整屏需要亮的像素记录下来，再用之前的五根信号线发给屏幕，OLED 接到数据后发光。
+\item 显示数字相同时，固件保留原画面。确认发生改变时才刷新整屏。
+\end{itemize}
+\takeaway{算法的输出是整数，驱动把整数变成一排排需要点亮的像素。}
+\end{frame}
+
+\section{四、固件与模型}
+\begin{frame}{C 文件怎样从电脑进到板卡？}
+\begin{enumerate}
+\item 在电脑编辑 C、头文件和链接配置。编译器用板上 RISC-V 能执行的指令生成代码，这一步叫\textbf{交叉编译}。
+\item \code{build\_firmware.ps1} 调用 WCH GCC，链接生成 \code{FingerCount.elf}，同时导出 HEX 和 BIN。
+\item \code{flash\_firmware.ps1} 通过 WCH-LinkE 和 OpenOCD 备份已有固件、写入 Flash 并校验写入内容。
+\item 板卡重启，电脑软件读回固件状态。打开摄像头后，用一组已知手势确认显示链路。
+\end{enumerate}
+\takeaway{编译是在电脑上生成板卡程序，烧录是把它写到板卡。操作已配好的演示软件可以直接从开机开始。}
+\end{frame}
+
+\begin{frame}{这个项目里的 AI 模型在哪里？}
+\begin{itemize}
+\item \textbf{加载现成模型。} 我们曾将开源 TinyMaix 的 INT8 手写数字示例编译进板卡，并把公开手势 CNN 的权重转换为 C 数组，在同一块板上运行。
+\item \textbf{部署要解决两种空间。} 权重占 Flash，中间结果占 SRAM。手势 CNN 移植时用量化或逐行计算压低资源占用。
+\item \textbf{用实测做取舍。} 公开样本可以验证模型跑得起来。摄像头现场画面里，为了更直观地数指尖与查漏指，演示固件 FingerCount4 采用前面讲的板端轮廓计数。
+\end{itemize}
+\medskip
+模型实验可在 \href{https://github.com/sipeed/TinyMaix}{TinyMaix}、\href{https://github.com/spencerkraisler/Finger-Counter}{Finger-Counter} 和 \href{https://github.com/carloscabello/keras-finger-counting-gestures}{CarlosNET 项目}查找原始实现与权重。具体结果见配套技术报告。
+\end{frame}
+
+\section{总结与练习}
+\begin{frame}{把一次「比出 3」从头讲到尾}
+\begin{enumerate}
+\item 摄像头拍到手，电脑预览显示它，并裁出中央框内的图像。
+\item 电脑缩成 64×64，用串口发送；板卡拼好数据包，校验并恢复颜色。
+\item C 函数先找手形，再找掌心，分出三段手指并得到三个指尖坐标。
+\item 连续帧确认结果后，板卡把数字 3 对应的点阵发给 OLED。
+\item 板卡把数字和坐标回传给电脑，屏幕显示 3 并画出三个绿圈。
+\end{enumerate}
+\takeaway{只要能按「采集 → 传输 → 计数 → 显示」复述一遍，就已经抓住了项目主线。}
+\end{frame}
+
+\begin{frame}{三道练习，检查自己是否真的看懂了}
+\textbf{练习一}\quad 电脑预览正常，但 OLED 不亮而窗口有数字。最先检查哪一段？
+
+{\small 参考答案：从 OLED 的供电、公共地和五根信号线查起。此时采集和板端返回结果已经工作。}
+
+\medskip
+\textbf{练习二}\quad 把 \code{finger\_count(packet + 10, \&r)} 中的 \code{\&r} 解释给同学听。
+
+{\small 参考答案：\code{\&r} 是结果结构体的地址。函数拿到地址后，把计数和坐标写到这一份结果里。}
+
+\medskip
+\textbf{练习三}\quad 用手比出 4，再比出 5。漏计时怎样看出哪根手指没被数到？
+
+{\small 参考答案：保持手势停一下，看绿圈是否落在每根指尖。没有圆圈的位置，就是本次没有计入的指尖。}
+\end{frame}
+
+\begin{frame}{动手练习｜先改一处容易验证的代码}
+\begin{enumerate}
+\item 在编辑器里打开 \code{Gesture/count\_oled.c}，找到 \code{stabilize()}。
+\item 找到首次显示用的 \code{2u}、切换显示用的 \code{3u}，用一句话解释这两个数字控制什么。
+\item \textbf{纸上测试}：写下输入 3、3、4、3、3，逐格填出屏幕会显示什么。
+\item \textbf{有开发板时}：备份源文件后，在学习副本里把首次确认帧数改成 3，重新编译。比较首次出现数字的速度。
+\end{enumerate}
+\medskip
+一次只改一处，先写出预期，再跑程序观察。比赛演示保留已经验证的原版，学习副本用于尝试。
+\end{frame}
+
+\begin{frame}{下一次操作，记住这一页就够了}
+\begin{enumerate}
+\item \textbf{连设备}：摄像头接电脑，WCH-LinkE 接电脑，OLED 的电源接 3V3。
+\item \textbf{开软件}：双击「手指识别」，等「已连接」，选摄像头并点开始。
+\item \textbf{做演示}：单手完整入框，依次比 1--5，比较绿圈、窗口数字和 OLED。
+\item \textbf{讲原理}：电脑给像素，板卡执行 C 代码，屏幕按板卡送来的电平和数据亮起。
+\item \textbf{找源码}：从 \code{main()} 进入，顺着 \code{received()}、\code{finger\_count()}、\code{stabilize()} 和 \code{oled\_spi\_draw()} 阅读。
+\end{enumerate}
+\end{frame}
+\end{document}
